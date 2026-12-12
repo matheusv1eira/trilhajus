@@ -1,0 +1,433 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+enum Role {
+  ADMIN
+  ADVOGADO
+  SOCIO
+  ASSISTENTE
+  SECRETARIA
+  FINANCEIRO
+  ESTAGIARIO
+}
+enum PersonType {
+  PF
+  PJ
+}
+enum Priority {
+  BAIXA
+  MEDIA
+  ALTA
+  URGENTE
+}
+enum EntryType {
+  RECEITA
+  DESPESA
+}
+enum EntryStatus {
+  ABERTO
+  PAGO
+  CANCELADO
+}
+
+model Office {
+  id        String   @id @default(uuid()) @db.Uuid
+  name      String
+  createdAt DateTime @default(now())
+  users User[]
+  invites Invite[]
+  clients Client[]
+  processes Process[]
+  documents Document[]
+  deadlines Deadline[]
+  appointments Appointment[]
+  tasks Task[]
+  publications Publication[]
+  fees Fee[]
+  entries FinancialEntry[]
+  subscription Subscription?
+  logs ActivityLog[]
+  conversations AiConversation[]
+  contracts Contract[]
+  holidays Holiday[]
+}
+// id = auth.users.id do Supabase. officeId SEMPRE vem daqui, nunca do frontend.
+model User {
+  id          String   @id @db.Uuid
+  officeId    String   @db.Uuid
+  office      Office   @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  name        String
+  email       String   @unique
+  oab         String?
+  phone       String?
+  role        Role
+  permissions Json?    // { "grant": ["fin:read"], "deny": ["docs:delete"] } — ajuste do administrador
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  @@index([officeId])
+  oabSyncedAt DateTime?
+}
+model Invite {
+  id         String    @id @default(uuid()) @db.Uuid
+  officeId   String    @db.Uuid
+  office     Office    @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  email      String
+  role       Role
+  tokenHash  String    @unique // SHA-256; o token em si nunca é guardado
+  expiresAt  DateTime
+  acceptedAt DateTime?
+  @@index([officeId])
+}
+model Client {
+  id String @id @default(uuid()) @db.Uuid
+  officeId String @db.Uuid
+  office Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  type PersonType
+  name String
+  document String? // CPF/CNPJ (validação na Fase 3)
+  email String?
+  phone String?
+  address Json?
+  notes String?
+  createdAt DateTime @default(now())
+  processes Process[]
+  documents Document[]
+  fees Fee[]
+  @@index([officeId, name])
+  contracts Contract[]
+  trackedProcesses TrackedProcess[]
+}
+model Process {
+  id String @id @default(uuid()) @db.Uuid
+  officeId String @db.Uuid
+  office Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  clientId String @db.Uuid
+  client Client @relation(fields: [clientId], references: [id])
+  responsibleId String? @db.Uuid
+  cnj String
+  opposingParty String?
+  court String?
+  district String?
+  unit String?
+  area String?
+  procClass String?
+  subject String?
+  causeValue Decimal? @db.Decimal(14,2)
+  distributedAt DateTime?
+  phase String?
+  status String @default("ATIVO")
+  notes String?
+  createdAt DateTime @default(now())
+  movements Movement[]
+  documents Document[]
+  deadlines Deadline[]
+  tasks Task[]
+  fees Fee[]
+  @@unique([officeId, cnj])
+  @@index([officeId, status])
+}
+model Movement {
+  id String @id @default(uuid()) @db.Uuid
+  officeId String @db.Uuid
+  processId String @db.Uuid
+  process Process @relation(fields: [processId], references: [id], onDelete: Cascade)
+  date DateTime
+  description String
+  @@index([officeId, processId])
+}
+model Document {
+  id String @id @default(uuid()) @db.Uuid
+  officeId String @db.Uuid
+  office Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  clientId String? @db.Uuid
+  client Client? @relation(fields: [clientId], references: [id])
+  processId String? @db.Uuid
+  process Process? @relation(fields: [processId], references: [id])
+  name String
+  category String?
+  storagePath String
+  version Int @default(1)
+  uploadedById String @db.Uuid
+  createdAt DateTime @default(now())
+  @@index([officeId, processId])
+}
+model Deadline {
+  id String @id @default(uuid()) @db.Uuid
+  officeId String @db.Uuid
+  office Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  processId String? @db.Uuid
+  process Process? @relation(fields: [processId], references: [id])
+  responsibleId String? @db.Uuid
+  type String
+  startDate DateTime
+  dueDate DateTime
+  legalBasis String?
+  cnj String?
+  description String?
+  suggestedByAi Boolean @default(false)
+  validatedById String? @db.Uuid // prazo sugerido por IA só vale após validação humana
+  validatedAt DateTime?
+  doneAt DateTime?
+  @@index([officeId, dueDate])
+}
+model Appointment {
+  id String @id @default(uuid()) @db.Uuid
+  officeId String @db.Uuid
+  office Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  title String
+  kind String @default("COMPROMISSO")
+  startsAt DateTime
+  endsAt DateTime?
+  processId String? @db.Uuid
+  @@index([officeId, startsAt])
+}
+model Task {
+  id String @id @default(uuid()) @db.Uuid
+  officeId String @db.Uuid
+  office Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  processId String? @db.Uuid
+  process Process? @relation(fields: [processId], references: [id])
+  assigneeId String? @db.Uuid
+  title String
+  priority Priority @default(MEDIA)
+  dueDate DateTime?
+  doneAt DateTime?
+  @@index([officeId, doneAt])
+}
+model Publication {
+  id String @id @default(uuid()) @db.Uuid
+  officeId String @db.Uuid
+  office Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  processId String? @db.Uuid
+  source String?
+  publishedAt DateTime
+  content String
+  aiSummary String?
+  priority Priority @default(MEDIA)
+  status String @default("NOVA")
+  cnj String?
+  @@index([officeId, publishedAt])
+  externalId String?
+  @@unique([officeId, externalId])
+}
+model Fee {
+  id String @id @default(uuid()) @db.Uuid
+  officeId String @db.Uuid
+  office Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  clientId String @db.Uuid
+  client Client @relation(fields: [clientId], references: [id])
+  processId String? @db.Uuid
+  process Process? @relation(fields: [processId], references: [id])
+  kind String
+  totalAmount Decimal @db.Decimal(14,2)
+  installments Int @default(1)
+  entries FinancialEntry[]
+  @@index([officeId, clientId])
+}
+model FinancialEntry {
+  id String @id @default(uuid()) @db.Uuid
+  officeId String @db.Uuid
+  office Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  feeId String? @db.Uuid
+  fee Fee? @relation(fields: [feeId], references: [id])
+  type EntryType
+  description String
+  amount Decimal @db.Decimal(14,2)
+  dueDate DateTime
+  paidAt DateTime?
+  status EntryStatus @default(ABERTO)
+  @@index([officeId, dueDate])
+}
+model Plan {
+  id String @id @default(uuid()) @db.Uuid
+  code String @unique // START | PRO | PREMIUM | ENTERPRISE
+  name String
+  priceCents Int
+  limits Json // limites configuráveis aqui, não no código
+  subscriptions Subscription[]
+}
+model Subscription {
+  id String @id @default(uuid()) @db.Uuid
+  officeId String @unique @db.Uuid
+  office Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  planId String @db.Uuid
+  plan Plan @relation(fields: [planId], references: [id])
+  status String @default("TRIAL")
+  providerRef String?
+  currentPeriodEnd DateTime?
+}
+model ActivityLog {
+  id String @id @default(uuid()) @db.Uuid
+  officeId String @db.Uuid
+  office Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  userId String? @db.Uuid
+  action String
+  entity String?
+  entityId String?
+  createdAt DateTime @default(now())
+  @@index([officeId, createdAt])
+}
+model AiConversation {
+  id String @id @default(uuid()) @db.Uuid
+  officeId String @db.Uuid
+  office Office @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  userId String @db.Uuid
+  title String
+  createdAt DateTime @default(now())
+  messages AiMessage[]
+  @@index([officeId, userId])
+}
+model AiMessage {
+  id String @id @default(uuid()) @db.Uuid
+  officeId String @db.Uuid
+  conversationId String @db.Uuid
+  conversation AiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role String
+  content String
+  createdAt DateTime @default(now())
+  @@index([officeId, conversationId])
+}
+
+model CivilAccount {
+  id        String   @id @db.Uuid
+  name      String
+  email     String   @unique
+  phone     String?
+  createdAt DateTime @default(now())
+  processes CivilProcess[]
+  documents CivilDocument[]
+  reminders CivilReminder[]
+  conversations CivilAiConversation[]
+}
+
+model TrackedProcess {
+  id        String   @id @default(uuid()) @db.Uuid
+  ownerId   String   @db.Uuid
+  officeId  String?  @db.Uuid
+  cnj       String
+  tribunal  String
+  snapshot  Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  @@unique([ownerId, cnj])
+  @@index([ownerId])
+  clientId String? @db.Uuid
+  client Client? @relation(fields: [clientId], references: [id])
+  labels String[] @default([])
+  notes String?
+  origem String @default("MANUAL")
+}
+
+model ProcessLookupCache {
+  cnj       String   @id
+  tribunal  String
+  payload   Json
+  fetchedAt DateTime @default(now())
+}
+
+model Contract {
+  id          String    @id @default(uuid()) @db.Uuid
+  officeId    String    @db.Uuid
+  office      Office    @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  clientId    String?   @db.Uuid
+  client      Client?   @relation(fields: [clientId], references: [id])
+  title       String
+  kind        String    @default("HONORARIOS")
+  status      String    @default("RASCUNHO")
+  startsAt    DateTime?
+  endsAt      DateTime?
+  amount      Decimal?  @db.Decimal(14, 2)
+  storagePath String?
+  createdAt   DateTime  @default(now())
+  @@index([officeId, status])
+}
+
+// Feriados/suspensões cadastrados PELO ESCRITÓRIO. O sistema não embute calendário forense.
+model Holiday {
+  id       String   @id @default(uuid()) @db.Uuid
+  officeId String   @db.Uuid
+  office   Office   @relation(fields: [officeId], references: [id], onDelete: Cascade)
+  date     DateTime @db.Date
+  name     String
+  @@unique([officeId, date])
+}
+
+model CivilProcess {
+  id        String       @id @default(uuid()) @db.Uuid
+  accountId String       @db.Uuid
+  account   CivilAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  cnj       String
+  tribunal  String
+  snapshot  Json
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  @@unique([accountId, cnj])
+}
+
+model CivilDocument {
+  id          String       @id @default(uuid()) @db.Uuid
+  accountId   String       @db.Uuid
+  account     CivilAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  name        String
+  category    String
+  storagePath String
+  sizeBytes   Int?
+  createdAt   DateTime     @default(now())
+  @@index([accountId, category])
+}
+
+model CivilReminder {
+  id        String       @id @default(uuid()) @db.Uuid
+  accountId String       @db.Uuid
+  account   CivilAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  title     String
+  dueAt     DateTime
+  notes     String?
+  doneAt    DateTime?
+  createdAt DateTime     @default(now())
+  @@index([accountId, dueAt])
+}
+
+model CivilAiConversation {
+  id        String           @id @default(uuid()) @db.Uuid
+  accountId String           @db.Uuid
+  account   CivilAccount     @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  title     String
+  createdAt DateTime         @default(now())
+  messages  CivilAiMessage[]
+  @@index([accountId])
+}
+
+model CivilAiMessage {
+  id             String              @id @default(uuid()) @db.Uuid
+  accountId      String              @db.Uuid
+  conversationId String              @db.Uuid
+  conversation   CivilAiConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  role           String
+  content        String
+  createdAt      DateTime            @default(now())
+  @@index([conversationId])
+}
+
+// Administradores da PLATAFORMA (dono do SaaS). Só entram por SQL (prisma/sql/criar-admin-plataforma.sql): não existe tela para se auto-promover.
+model PlatformAdmin {
+  id        String   @id @db.Uuid
+  email     String   @unique
+  createdAt DateTime @default(now())
+}
+
+// Trilha de auditoria das ações do ADMIN DA PLATAFORMA (login, planos, preços). Só o servidor escreve.
+model AdminAudit {
+  id        String   @id @default(uuid()) @db.Uuid
+  adminId   String   @db.Uuid
+  action    String
+  officeId  String?  @db.Uuid
+  detail    String?
+  createdAt DateTime @default(now())
+  @@index([createdAt])
+}
